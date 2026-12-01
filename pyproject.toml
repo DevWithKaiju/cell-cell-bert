@@ -1,90 +1,56 @@
-[build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.build_meta"
-
 [project]
-name = "cell-cell-bert"
-version = "0.1.0"
-description = "Source code for the paper: Defining and Evaluating Cell–Cell Relation Extraction from Biomedical Literature under Realistic Annotation Constraints"
+name = "ccbert"
+version = "2.0.0"
+description = "A sentence-level benchmark for cell-cell relation extraction from PubMed and a comparison of encoders, LoRA-tuned LLMs, open LLMs and API LLMs"
 readme = "README.md"
-requires-python = "==3.12.*"
-authors = [
- { name = "Mei Yoshikawa", email = "lion.giraffe.may.2525[at]gmail.com" },
- { name = "Tadahaya Mizuno", email = "tadahaya[at]gmail.com"},
- { name = "Yohei Ohto" },
- { name = "Hiromi Fujimoto" },
- { name = "Hiroyuki Kusuhara" },
-]
-license = { file="LICENSE" }
-
+license = { file = "LICENSE" }
+requires-python = ">=3.12,<3.13"
+# Versions are pinned to the ones the paper's experiments were run with
+# (torch 2.11 + CUDA 13.0, transformers 5.14). See README "Environment".
 dependencies = [
-    "jupyterlab",
-    "ipython",
-    "matplotlib",
-    "notebook",
-    "numpy",
-    "optuna",
-    "pandas",
-    "dask",
-    "fastparquet",
-    "lightgbm",
-    "pip",
-    "plotly",
-    "polars",
-    "elasticsearch>=8.0.0,<9.0.0",
-    "pyarrow",
-    "tqdm",
-    "requests",
-    "scikit-learn",
-    "scipy",
-    "seaborn",
-    "setuptools",
-    "slackweb",
-    "wandb",
-    "wheel",
-    "xgboost",
-    "torch==2.11.0+cu130",
-    "torchvision",
-    "torchaudio",
-    "transformers",
-    "datasets",
-    "lxml",
-    "python-dotenv",
-    "cython",
-    "spacy>=3.8",
-    "fast-langdetect",
-    "duckdb",
-    "pynvml",
-    "psutil",
-    "accelerate",
-    "trl>=1.7",
-    "peft",
-    "evaluate",
-    "bitsandbytes",
-    "safetensors",
-    "tokenizers",
-    "huggingface-hub",
-    "sentencepiece",
-    "vllm>=0.22.0",
-    "umap-learn",
-    "schedulefree>=1.4",
-    "statsmodels",
-    "thinc>=8.3",
-    "openai",
+    "accelerate>=1.15,<1.16",
+    "datasets>=5.0,<5.1",
+    "evaluate>=0.4.6,<0.5",
+    "huggingface-hub>=1.31,<1.32",
+    "lxml>=6.1,<7",
+    "matplotlib>=3.11,<3.12",
+    "numpy>=2.3,<2.4",
+    "pandas>=3.0,<3.1",
+    "python-dotenv>=1.2,<1.3",
+    "requests>=2.34,<3",
+    "safetensors>=0.8,<0.9",
+    "schedulefree>=1.4,<1.5",
+    "scikit-learn>=1.9,<1.10",
+    "scipy>=1.18,<1.19",
+    "seaborn>=0.13,<0.14",
+    "statsmodels>=0.15,<0.16",
+    "torch>=2.11,<2.12",
+    "tqdm>=4.66",
+    "transformers>=5.14,<5.15",
 ]
 
 [project.optional-dependencies]
-# only needed for scripts/04_run_decoder_eval.py --model gemini-...
-gemini = ["google-generativeai"]
+# Open-LLM evaluation with the QA4RE prompt (experiments 0015, 0025, 0028)
+llm = ["vllm>=0.26,<0.27"]
+# LoRA fine-tuning of gemma-4-31B (experiment 0041)
+lora = ["peft>=0.21,<0.22", "trl>=1.13,<1.14"]
+# OpenAI API evaluation (experiment 0040)
+api = ["openai>=3.13,<3.14"]
 
-# pytorch index url
-[[tool.uv.index]]
-name = "pytorch-cu130"
-url = "https://download.pytorch.org/whl/cu130"
-explicit = true
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
-# strict pytorch to be installed from "pytorch-cu130"
-[tool.uv.sources]
-torch = { index = "pytorch-cu130" }
-torchvision = { index = "pytorch-cu130" }
-torchaudio = { index = "pytorch-cu130" }
+[tool.hatch.build.targets.wheel]
+packages = ["src/ccbert"]
+
+[tool.uv]
+# The experiments were run on x86_64 and aarch64 (NVIDIA Grace) nodes; the lock must resolve on both.
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"

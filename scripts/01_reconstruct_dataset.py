@@ -1,166 +1,59 @@
-"""
-scripts/01_reconstruct_dataset.py
+"""Rebuild the annotated corpus from the offset-only release.
 
-Rebuilds all sentence-level training/eval data from the published offset-only
-HF dataset (DevWithKaiju/cell-cell-communication) plus the local PubMed/SemMedDB
-indexes built by the 00_* scripts:
-    data/semmed/<seed>/{train,test}_{boundary,replacement}.csv   (id, sentence, label)
-    data/pubmed/<seed>/test_{boundary,replacement}.csv            (id, sentence, label)
-    data/cpt/relations_resolved.csv                                (id, pmid, sentence_plain,
-                                                                      sentence_boundary, sentence_replacement)
+    uv run python scripts/01_reconstruct_dataset.py \
+        --semmed_sentence_csv /path/to/semmedVER43_R_SENTENCE.csv
 
-Run the 00_* scripts first. Use --sample_check to spot-check a handful of
-reconstructed sentences before committing to a full run.
+PubMed sentences are cut from the abstracts fetched with NCBI E-utilities (set NCBI_API_KEY to go faster);
+SemMed sentences are read from your copy of the SemMedDB SENTENCE table (requires a UMLS license).
+Every sentence is checked against the released SHA-256; rows that do not match are listed and the script stops.
 
-Example:
-    python scripts/01_reconstruct_dataset.py --sample_check 5
-    python scripts/01_reconstruct_dataset.py
+Inputs:  data/release/{pubmed,semmed}_offsets.csv
+Outputs: data/corpus/pubmed.csv (800 rows), data/corpus/semmed.csv (1,500 rows)
 """
 
 import argparse
-import os
-import sys
+from pathlib import Path
 
-sys.path.append(
-    os.environ.get("PROJECT_ROOT", os.path.join(os.path.dirname(__file__), ".."))
-)
+import pandas as pd
 
-from src.cc_bert.pubmed_ftp import load_abstracts
-from src.cc_bert.reconstruct import (
-    PRESENTATIONS,
-    load_hf_configs,
-    reconstruct_cpt_relations,
-    reconstruct_pubmed_like_relations,
-    reconstruct_semmed_relations,
-    verify_semmed_offsets,
-    write_seed_splits_for_presentation,
-)
-from src.cc_bert.semmed_db import load_semmed_sentences
-
-
-def _print_sample(df, n, label, columns):
-    print(f"\n--- sample_check: {label} ({min(n, len(df))} of {len(df)} rows) ---")
-    for _, row in df.head(n).iterrows():
-        parts = "  ".join(f"{c}={row[c]!r}" for c in columns)
-        print(f"  {parts}")
+from ccbert.data import offsets
+from ccbert.data.sources import fetch_pubmed_sections, read_semmed_sentences
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Reconstruct sentence-level data from the published HF dataset."
-    )
-    parser.add_argument("--data_root", type=str, default="data")
-    parser.add_argument(
-        "--pubmed_index_db", type=str, default="data/raw/pubmed_abstracts.db"
-    )
-    parser.add_argument(
-        "--semmed_index_db", type=str, default="data/raw/semmed_index.db"
-    )
-    parser.add_argument("--skip_pubmed", action="store_true")
-    parser.add_argument("--skip_semmed", action="store_true")
-    parser.add_argument("--skip_cpt", action="store_true")
-    parser.add_argument(
-        "--sample_check",
-        type=int,
-        default=0,
-        help="Print this many reconstructed sentences per source/presentation and exit, instead of "
-        "writing the full dataset -- use this to spot-check reconstruction before a full run.",
-    )
-    args = parser.parse_args()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--release_dir", type=Path, default=Path("data/release"))
+    p.add_argument("--semmed_sentence_csv", type=Path, required=True, help="SemMedDB SENTENCE table (CSV)")
+    p.add_argument("--semmed_id_col", type=int, default=0, help="Column of SENTENCE_ID (0-based)")
+    p.add_argument("--semmed_text_col", type=int, default=5, help="Column of SENTENCE (0-based)")
+    p.add_argument("--semmed_has_header", action="store_true")
+    p.add_argument("--abstract_cache", type=Path, default=Path("data/cache/pubmed_abstracts.json"))
+    p.add_argument("--out_dir", type=Path, default=Path("data/corpus"))
+    args = p.parse_args()
 
-    configs = load_hf_configs()
+    pub_off = pd.read_csv(args.release_dir / "pubmed_offsets.csv")
+    sem_off = pd.read_csv(args.release_dir / "semmed_offsets.csv")
 
-    if not args.skip_pubmed:
-        print("\n=== PubMed ===")
-        pmids = set(configs["pubmed_relations"]["pmid"])
-        abst_of = load_abstracts(args.pubmed_index_db, pmids)
-        print(f"pmid -> abstract resolved: {len(abst_of)} / {len(pmids)}")
+    sections = fetch_pubmed_sections(pub_off["pmid"], args.abstract_cache)
+    abstracts = {pmid: offsets.abstract_text(s) for pmid, s in sections.items()}
+    pubmed = offsets.reconstruct_pubmed(pub_off, abstracts)
 
-        for presentation in PRESENTATIONS:
-            df_resolved, report = reconstruct_pubmed_like_relations(
-                configs["pubmed_relations"], abst_of, presentation
-            )
-            n_ok = sum(1 for _, status in report if status == "ok")
-            print(f"[pubmed/{presentation}] resolved {n_ok} / {len(report)} rows")
-            if args.sample_check:
-                _print_sample(
-                    df_resolved,
-                    args.sample_check,
-                    f"pubmed/{presentation}",
-                    ["id", "sentence"],
-                )
-            else:
-                write_seed_splits_for_presentation(
-                    df_resolved,
-                    configs["pubmed_seed_splits"],
-                    args.data_root,
-                    "pubmed",
-                    presentation,
-                )
+    source = read_semmed_sentences(args.semmed_sentence_csv, sem_off["sentence_id"], args.semmed_id_col,
+                                   args.semmed_text_col, args.semmed_has_header)
+    semmed = offsets.reconstruct_semmed(sem_off, source)
 
-    if not args.skip_semmed:
-        print("\n=== SemMed ===")
-        pred_ids = set(configs["semmed_relations"]["pred_id"])
-        semmed_lookup = load_semmed_sentences(args.semmed_index_db, pred_ids)
-        print(f"pred_id -> sentence resolved: {len(semmed_lookup)} / {len(pred_ids)}")
+    bad = pd.concat([offsets.check_hashes(pubmed, "PubMed").assign(source="pubmed"),
+                     offsets.check_hashes(semmed, "SemMed").assign(source="semmed")])
+    if len(bad):
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        bad.to_csv(args.out_dir / "mismatched_rows.csv", index=False)
+        raise SystemExit(f"{len(bad)} sentences differ from the release (see {args.out_dir / 'mismatched_rows.csv'}). "
+                         "A PubMed record may have been revised, or the SemMedDB version/columns differ.")
 
-        n_checked, n_matched = verify_semmed_offsets(
-            configs["semmed_relations"], semmed_lookup, sample_size=2000
-        )
-        if n_checked:
-            print(
-                f"offset verification (sample of {n_checked}): {n_matched}/{n_checked} match "
-                f"({100 * n_matched / n_checked:.1f}%) -- a low rate usually means your local SemMedDB "
-                f"copy is a different version than VER43_R"
-            )
-
-        for presentation in PRESENTATIONS:
-            df_resolved, report = reconstruct_semmed_relations(
-                configs["semmed_relations"], semmed_lookup, presentation
-            )
-            n_ok = sum(1 for _, status in report if status == "ok")
-            print(f"[semmed/{presentation}] resolved {n_ok} / {len(report)} rows")
-            if args.sample_check:
-                _print_sample(
-                    df_resolved,
-                    args.sample_check,
-                    f"semmed/{presentation}",
-                    ["id", "sentence"],
-                )
-            else:
-                write_seed_splits_for_presentation(
-                    df_resolved,
-                    configs["semmed_seed_splits"],
-                    args.data_root,
-                    "semmed",
-                    presentation,
-                )
-
-    if not args.skip_cpt:
-        print("\n=== CPT ===")
-        pmids = set(configs["cpt_relations"]["pmid"])
-        abst_of = load_abstracts(args.pubmed_index_db, pmids)
-        print(f"pmid -> abstract resolved: {len(abst_of)} / {len(pmids)}")
-
-        df_resolved, report = reconstruct_cpt_relations(
-            configs["cpt_relations"], abst_of
-        )
-        n_ok = sum(1 for _, status in report if status == "ok")
-        print(f"[cpt] resolved {n_ok} / {len(report)} rows")
-
-        if args.sample_check:
-            _print_sample(
-                df_resolved,
-                args.sample_check,
-                "cpt",
-                ["id", "sentence_plain", "sentence_boundary", "sentence_replacement"],
-            )
-        else:
-            out_dir = os.path.join(args.data_root, "cpt")
-            os.makedirs(out_dir, exist_ok=True)
-            out_path = os.path.join(out_dir, "relations_resolved.csv")
-            df_resolved.to_csv(out_path, index=False)
-            print(f"wrote {out_path} ({len(df_resolved)} rows)")
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    pubmed.drop(columns="sha256").to_csv(args.out_dir / "pubmed.csv", index=False)
+    semmed.drop(columns="sha256").to_csv(args.out_dir / "semmed.csv", index=False)
+    print(f"Wrote {args.out_dir / 'pubmed.csv'} ({len(pubmed)} rows) and {args.out_dir / 'semmed.csv'} ({len(semmed)} rows)")
 
 
 if __name__ == "__main__":

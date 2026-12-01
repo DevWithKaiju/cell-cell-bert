@@ -1,99 +1,25 @@
-# ===================================================================
-#  Project-specific ignores for AI/ML Projects
-# ===================================================================
-
-# Experiment results (models, logs, figures, etc.)
-/results/
-*.log
-
-# Container image (symlink to local build; rebuild via pyproject.toml/uv.lock instead)
-env.sif
-
-# Secrets and local settings
-.env
-.env.*
-local_settings.py
-
-# 検証用ノートブック（APIキー等の秘密情報が実行結果セルに紛れ込みやすいため追跡しない）
-data/test.ipynb
-
-
-# ===================================================================
-#  Virtual environments
-# ===================================================================
-.venv/
-venv/
-env/
-ENV/
-__pypackages__/
-
-
-# ===================================================================
-#  Python cache and build artifacts
-# ===================================================================
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-
-# Distribution / packaging
-build/
-dist/
-downloads/
-eggs/
-.eggs/
-sdist/
-wheels/
 *.egg-info/
-*.egg
-
-
-# ===================================================================
-#  Test, coverage, and cache files
-# ===================================================================
-.cache/
+.venv
+.venv/
+.ruff_cache/
 .pytest_cache/
-.mypy_cache/
-.hypothesis/
-.tox/
-.nox/
-htmlcov/
-.coverage
-.coverage.*
-coverage.xml
 
+# Secrets / local environment
+.env
+env.sif
 
-# ===================================================================
-#  IDE / Editor settings
-# ===================================================================
-# VSCode
+# Reconstructed data and run outputs (sentence text must not be redistributed)
+data/
+outputs/
+results/
+logs/
+# lab-specific job scripts (Slurm/apptainer)
+local/
+
+# Editors / OS
 .vscode/
-
-# PyCharm
 .idea/
-
-# Jupyter Notebook
-.ipynb_checkpoints
-
-# Spyder
-.spyderproject
-.spyproject
-
-# Rope
-.ropeproject
-
-
-# ===================================================================
-#  OS-specific files
-# ===================================================================
-# macOS
 .DS_Store
-.AppleDouble
-.LSOverride
-
-# Windows
-Thumbs.db
-ehthumbs.db
-ehthumbs_vista.db
-*.[Dd]esktop.inidata/test.ipynb
-data/API
