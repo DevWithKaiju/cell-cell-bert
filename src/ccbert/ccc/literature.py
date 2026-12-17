@@ -14,8 +14,13 @@ Abstracts are selected by words in the title + abstract (case-insensitive unless
     liver  a liver word (liver / hepat* / Kupffer) and a mouse word (mouse / mice / murine)
     brain  a brain word (brain / cerebr* / hippocamp* / cortex / cortical / striat* / cerebell* / microglia* /
            astrocyt*) and a mouse word
+    brain_lps   the brain selection and "lipopolysaccharide" (or the abbreviation "LPS", case-sensitive)
+    brain_mcao  the brain selection and "middle cerebral artery occlusion" / "ischemic stroke" / "ischaemic stroke"
+                (or the abbreviation "MCAO", case-sensitive)
 Each mention is mapped to the most specific cell type of the dataset among its Cell Ontology ancestors (is_a); a few
 mentions are mapped by hand (``MANUAL``). Pairs whose two cells map to the same type, or a cell to no type, are dropped.
+For ``brain_lps`` and ``brain_mcao`` the mentions are mapped to a wider set of cell types (``scrna.MAP_TYPES``) and
+only the pairs between cell types of the dataset are kept.
 
 @Author: Mei Yoshikawa
 """
@@ -38,12 +43,17 @@ PATTERNS = {
     "brain": [re.compile(r"\b(brain|cerebr\w*|hippocamp\w*|cortex|cortical|striat\w*|cerebell\w*|microglia\w*|"
                          r"astrocyt\w*)", I)],
     "mouse": [re.compile(r"\b(mouse|mice|murine)\b", I)],
+    "lps": [re.compile(r"\blipopolysaccharide\b", I), re.compile(r"\bLPS\b")],
+    "stroke": [re.compile(r"\b(middle cerebral artery occlusion|ischemic stroke|ischaemic stroke)\b", I),
+               re.compile(r"\bMCAO\b")],
 }
-SUBSETS = {"ccl4": ["ccl4", "liver", "mouse"], "liver": ["liver", "mouse"], "brain": ["brain", "mouse"]}
+SUBSETS = {"ccl4": ["ccl4", "liver", "mouse"], "liver": ["liver", "mouse"], "brain": ["brain", "mouse"],
+           "brain_lps": ["brain", "mouse", "lps"], "brain_mcao": ["brain", "mouse", "stroke"]}
 # Mentions mapped by hand: in the liver, "endothelial cell" is the sinusoidal endothelium; in the brain, "pericyte"
 # is the brain pericyte
 MANUAL = {"ccl4": {"CL:0000115": "CL:1000398"}, "liver": {"CL:0000115": "CL:1000398"},
-          "brain": {"CL:0000669": "CL:2000043"}}
+          "brain": {"CL:0000669": "CL:2000043"}, "brain_lps": {"CL:0000669": "CL:2000043"},
+          "brain_mcao": {"CL:0000669": "CL:2000043"}}
 
 
 def _flags_of(text: str) -> dict:
@@ -64,7 +74,7 @@ def read_pairs(cell_pairs_dir: Path, pmids: set | None = None) -> pd.DataFrame:
 
 
 def abstract_flags(cell_pairs_dir: Path) -> pd.DataFrame:
-    """Word flags (ccl4, liver, brain, mouse) of every pool abstract, from the rebuilt ``abstracts.csv.gz``."""
+    """Word flags (one column per key of ``PATTERNS``) of every pool abstract, from the rebuilt ``abstracts.csv.gz``."""
     ab = pd.read_csv(cell_pairs_dir / "abstracts.csv.gz", keep_default_na=False)
     rows = [dict(pmid=int(p), **_flags_of(f"{t} {a}")) for p, t, a in zip(ab["pmid"], ab["title"], ab["abstract"])]
     return pd.DataFrame(rows).sort_values("pmid").reset_index(drop=True)
@@ -122,9 +132,18 @@ def build_map(ids, targets, parents, manual: dict) -> dict:
     return out
 
 
-def cell_pairs(df: pd.DataFrame, ref: pd.DataFrame, parents: dict, manual: dict):
-    """Cell pairs between two different cell types of the dataset, and the mention -> cell type table."""
-    name_of = dict(zip(ref["cl_a"], ref["a"])) | dict(zip(ref["cl_b"], ref["b"]))
+def cell_pairs(df: pd.DataFrame, ref: pd.DataFrame, parents: dict, manual: dict, map_types: dict | None = None):
+    """Cell pairs between two different cell types of the dataset, and the mention -> cell type table.
+
+    ``map_types`` (cell type -> Cell Ontology ID): the cell types the mentions are mapped to, if wider than the cell
+    types of the reference; the pairs are kept only between cell types of the reference."""
+    ref_types = set(ref["a"]) | set(ref["b"])
+    if map_types is None:
+        name_of = dict(zip(ref["cl_a"], ref["a"])) | dict(zip(ref["cl_b"], ref["b"]))
+    else:
+        name_of = {cl: name for name, cl in map_types.items()}
+        if len(name_of) != len(map_types) or not ref_types <= set(map_types):
+            raise ValueError("map_types must list each cell type of the reference once")
     ids = sorted(set(df["ID_A"]) | set(df["ID_B"]))
     cmap = build_map(ids, sorted(name_of), parents, manual)
     terms = pd.concat([df[["ID_A", "Selected_Term_A"]].set_axis(["id", "term"], axis=1),
@@ -135,5 +154,5 @@ def cell_pairs(df: pd.DataFrame, ref: pd.DataFrame, parents: dict, manual: dict)
     df["type_A"] = df["ID_A"].map(lambda c: name_of[cmap[c]] if cmap[c] else None)
     df["type_B"] = df["ID_B"].map(lambda c: name_of[cmap[c]] if cmap[c] else None)
     use = df.dropna(subset=["type_A", "type_B"])
-    use = use[use["type_A"] != use["type_B"]]
+    use = use[(use["type_A"] != use["type_B"]) & use["type_A"].isin(ref_types) & use["type_B"].isin(ref_types)]
     return use.reset_index(drop=True), cm.sort_values("n", ascending=False)

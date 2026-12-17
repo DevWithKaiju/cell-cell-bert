@@ -18,7 +18,9 @@ these sentences).
 
 import matplotlib
 matplotlib.use("Agg")
+import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 import networkx as nx
 import numpy as np
 import pandas as pd
@@ -31,12 +33,13 @@ LABEL = {"cellphonedb": "CellPhoneDB", "cellchat": "CellChat (LIANA+)", "cellcha
          "natmi": "NATMI", "connectome": "Connectome", "singlecellsignalr": "SingleCellSignalR", "logfc": "log2FC",
          "geometric_mean": "Geometric mean", "rank_aggregate": "LIANA consensus",
          "cell_count": "Cell count (baseline)", "cooccurrence": "Co-occurrence (baseline)"}
-TITLE = {"ccl4": "CCl4", "liver": "Normal liver", "brain": "Normal brain"}
+TITLE = {"ccl4": "CCl4", "liver": "Normal liver", "brain": "Normal brain", "brain_lps": "Brain after LPS",
+         "brain_mcao": "Brain after MCAO"}
 PRECISION_K = [10, 20]
 N_PERM = 10000
 SEED = 22
 COLOR_METHOD, COLOR_BASE, COLOR_BAND = "#3A6EA5", "#8C8C8C", "#E5E5E5"
-COLOR_HIT, COLOR_MISS = "#3A8F5C", "#B5B5B5"
+COLOR_LIT, COLOR_CCC, COLOR_BOTH = "#E41A1C", "#377EB8", "#984EA3"   # red + blue = purple (edges in both networks)
 DPI = 600
 SHORT_NAME = {"endothelial cell of hepatic sinusoid": "LSEC", "hepatic stellate cell": "HSC",
               "natural killer cell": "NK", "plasmacytoid dendritic cell": "pDC",
@@ -91,8 +94,9 @@ def score_all(data: dict, min_positive_sentences) -> tuple[pd.DataFrame, dict]:
     rng = np.random.default_rng(SEED)
     rows, bands = [], {}
     for ds, (sc, lit) in data.items():
+        methods = [m for m in METHOD_ORDER if m in set(sc["method"])]   # CellChat (R) is not run for every dataset
         for t in min_positive_sentences:
-            for method in METHOD_ORDER:
+            for method in methods:
                 m = lit.merge(sc[sc["method"] == method], on=["a", "b"], how="left", validate="one_to_one")
                 if m["n_sig"].isna().any():
                     raise ValueError(f"{ds}/{method}: cell-type pairs without a score")
@@ -104,7 +108,9 @@ def score_all(data: dict, min_positive_sentences) -> tuple[pd.DataFrame, dict]:
                          auroc=obs, p_auroc=(np.sum(perm >= obs) + 1) / (len(perm) + 1),
                          auprc=auprc(s, y), auprc_random=y.mean(),
                          spearman=spearmanr(s, m["n_positive"]).statistic, early_precision=early_precision(s, y),
-                         **{f"precision_at_{k}": precision_at_k(s, y, k) for k in PRECISION_K})
+                         # precision@k is undefined (NaN) when there are fewer than k pairs
+                         **{f"precision_at_{k}": precision_at_k(s, y, k) if k <= len(y) else np.nan
+                            for k in PRECISION_K})
                 r["auprc_ratio"] = r["auprc"] / r["auprc_random"]
                 r["epr"] = r["early_precision"] / r["auprc_random"]
                 for k in PRECISION_K:
@@ -152,44 +158,84 @@ def figures(res: pd.DataFrame, bands: dict, keys, out_dir):
     _dot_figure(res, keys, "auprc_ratio", "AUPRC / random", out_dir / "auprc_ratio", line=1.0)
 
 
+def _overlap_layout(cells, lit_edges):
+    """Kamada-Kawai layout of the literature network: the distance of two cell types is their shortest path length
+    (hops) in the literature network. Cell types without a literature edge are left out of the layout (they would
+    squeeze it) and are put on a ring around it. The layout is shared by all panels of a figure."""
+    g = nx.Graph()
+    g.add_edges_from(lit_edges)
+    isolated = [c for c in cells if c not in g]
+    if len(g) < 2:
+        raise ValueError("Fewer than two cell types are connected in the literature network")
+    sp = dict(nx.shortest_path_length(g))
+    nodes = sorted(g.nodes)
+    far = max(d for u in sp for d in sp[u].values()) + 1   # between components of the literature network
+    dist = {u: {v: (0 if u == v else sp[u].get(v, far)) for v in nodes} for u in nodes}
+    pos = nx.kamada_kawai_layout(g, dist=dist, scale=1.0)
+    if isolated:
+        r = 1.35 * max(np.hypot(*p) for p in pos.values())
+        for i, c in enumerate(isolated):
+            ang = 2 * np.pi * (i + 0.5) / len(isolated)
+            pos[c] = np.array([r * np.cos(ang), r * np.sin(ang)])
+    return pos
+
+
+def _draw_overlap_panel(ax, pos, cells, lit_set, ccc_set, title):
+    both = lit_set & ccc_set
+    for edges, color in [(lit_set - ccc_set, COLOR_LIT), (ccc_set - lit_set, COLOR_CCC), (both, COLOR_BOTH)]:
+        for e in edges:
+            u, v = tuple(e)
+            ax.plot([pos[u][0], pos[v][0]], [pos[u][1], pos[v][1]], color=color, lw=1.6, alpha=0.85,
+                    solid_capstyle="round", zorder=1)
+    xy = np.array([pos[c] for c in cells])
+    ax.scatter(xy[:, 0], xy[:, 1], s=110, color="#5F6B78", edgecolors="white", linewidths=0.8, zorder=3)
+    center = xy.mean(axis=0)
+    for c in cells:   # labels sit outside the node, away from the centre, with a white outline
+        v = np.array(pos[c]) - center
+        v = v / (np.hypot(*v) or 1.0) * 0.10
+        ax.text(pos[c][0] + v[0], pos[c][1] + v[1], SHORT_NAME.get(c, c.replace(" cell", "")), fontsize=6.3,
+                ha="center", va="center", color="#222222", zorder=4,
+                path_effects=[pe.withStroke(linewidth=2.2, foreground="white")])
+    ax.set_title(title, fontsize=8.5)
+    ax.set_aspect("equal")
+    ax.margins(0.12)
+    ax.axis("off")
+
+
 def network_figure(ds: str, sc: pd.DataFrame, lit: pd.DataFrame, t: int, path):
-    """Literature network (top left) and the top-k pairs of every method (k = number of positive pairs; pairs tied at
-    the k-th score are all drawn, and the panel shows early precision with ties split, as in the scores table).
-    Green: also in the literature; grey: not. Circular layout shared by all panels."""
+    """The literature network (pairs with >= t positive sentences, k edges) and the top-k pairs of every method (pairs
+    tied at the k-th score are all drawn) on the same layout. Red: only in the literature; blue: only among the
+    method's top pairs; purple: in both. The panel title gives the number of shared edges and the early precision
+    (ties split, as in the scores table)."""
+    methods = [m for m in METHOD_ORDER if m in set(sc["method"])]
     cells = sorted(set(lit["a"]) | set(lit["b"]))
-    pos = nx.circular_layout(cells)
     pos_pairs = lit[lit["n_positive"] >= t]
     k = len(pos_pairs)
-    truth = {frozenset(e) for e in zip(pos_pairs["a"], pos_pairs["b"])}
-    panels = [("Literature (LoRA)", pos_pairs, None)]
-    for method in METHOD_ORDER:
+    if k == 0:
+        raise ValueError(f"{ds}: no literature edge with >= {t} positive sentences")
+    lit_set = {frozenset(e) for e in zip(pos_pairs["a"], pos_pairs["b"])}
+    pos = _overlap_layout(cells, list(zip(pos_pairs["a"], pos_pairs["b"])))
+    fig, axes = plt.subplots(3, 4, figsize=(13.6, 11))
+    for ax in axes.flat[len(methods) + 1:]:
+        ax.axis("off")
+    for ax, method in zip(axes.flat, methods):
         d = lit.merge(sc[sc["method"] == method], on=["a", "b"], how="left", validate="one_to_one")
+        if d["n_sig"].isna().any():
+            raise ValueError(f"{ds}/{method}: cell-type pairs without a score")
         s, y = d["n_sig"].to_numpy(dtype=float), (d["n_positive"] >= t).to_numpy()
         s_k = np.sort(s)[::-1][k - 1]
-        panels.append((LABEL[method], d[s >= s_k], early_precision(s, y)))
-    fig, axes = plt.subplots(3, 4, figsize=(13.6, 11))
-    for ax in axes.flat[len(panels):]:
-        ax.axis("off")
-    for ax, (title, df, ep) in zip(axes.flat, panels):
-        edges = list(zip(df["a"], df["b"]))
-        hit = [frozenset(e) in truth for e in edges]
-        g = nx.Graph()
-        g.add_nodes_from(cells)
-        g.add_edges_from(edges)
-        nx.draw_networkx_edges(g, pos, ax=ax, edgelist=edges, width=1.4,
-                               edge_color=[COLOR_HIT if h else COLOR_MISS for h in hit])
-        nx.draw_networkx_nodes(g, pos, ax=ax, node_color="#8FA3B8", edgecolors="white", node_size=260)
-        for n, (x, y) in pos.items():
-            ax.text(x * 1.18, y * 1.18, SHORT_NAME.get(n, n.replace(" cell", "")), fontsize=6.5,
-                    ha="center", va="center", color="#222222")
-        sub = f"{k} pairs" if ep is None else f"top {k}: precision {ep:.2f}"
-        ax.set_title(f"{title}\n{sub}", fontsize=9)
-        ax.set_xlim(-1.45, 1.45)
-        ax.set_ylim(-1.35, 1.35)
-        ax.set_aspect("equal")
-        ax.axis("off")
-    fig.suptitle(f"{TITLE[ds]}, positive = >= {t} sentence{'s' if t > 1 else ''}; "
-                 f"top {k} pairs per method incl. ties (green: also in literature, gray: not)", fontsize=10)
+        top = d[s >= s_k]
+        ccc_set = {frozenset(e) for e in zip(top["a"], top["b"])}
+        _draw_overlap_panel(ax, pos, cells, lit_set, ccc_set, f"{LABEL[method]}\nshared {len(lit_set & ccc_set)} / "
+                            f"{len(ccc_set)} (precision {early_precision(s, y):.2f})")
+    leg = axes.flat[len(methods)]
+    leg.axis("off")
+    handles = [Line2D([0], [0], color=c, lw=2.5, label=lab) for c, lab in
+               [(COLOR_LIT, "Literature only"), (COLOR_CCC, "CCC top pairs only"), (COLOR_BOTH, "Both")]]
+    leg.legend(handles=handles, loc="center", frameon=False, fontsize=10, title_fontsize=9,
+               title=f"{k} literature edges\n(>= {t} positive sentence{'s' if t > 1 else ''});\n"
+                     f"CCC: top {k} pairs incl. ties\nrandom precision {k / len(lit):.2f}")
+    fig.suptitle(TITLE[ds], fontsize=11)
     fig.tight_layout()
     for ext in ("png", "svg"):
         fig.savefig(f"{path}.{ext}", dpi=DPI)

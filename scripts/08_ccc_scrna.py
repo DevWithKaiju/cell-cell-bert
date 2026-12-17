@@ -3,9 +3,12 @@
     uv run --project ccc python scripts/08_ccc_scrna.py --dataset ccl4
     uv run --project ccc python scripts/08_ccc_scrna.py --dataset liver
     uv run --project ccc python scripts/08_ccc_scrna.py --dataset brain
+    uv run --project ccc python scripts/08_ccc_scrna.py --dataset brain_lps
+    uv run --project ccc python scripts/08_ccc_scrna.py --dataset brain_mcao
 
 Datasets: ccl4 (CCl4-injured liver, GSE212039), liver (normal liver, Liver Cell Atlas GSE192742),
-brain (normal brain at 3 months, Tabula Muris Senis FACS). The public files are downloaded to
+brain (normal brain at 3 months, Tabula Muris Senis FACS), brain_lps (motor cortex after LPS, GSE211099),
+brain_mcao (brain 24 hours after MCAO, GSE174574). The public files are downloaded to
 ``{data_dir}/{dataset}/`` (a download that is already there is reused). See ``ccbert.ccc.scrna`` for the settings.
 
 Outputs: outputs/ccc/{dataset}/scrna/
@@ -14,6 +17,7 @@ Outputs: outputs/ccc/{dataset}/scrna/
     liana_rank_aggregate.csv, cell_pairs.csv (directed)
     reference_pairs.csv     undirected cell-type pairs: a, b, n_sig, min_magnitude_rank, cl_a, cl_b, in_reference
     qc.csv, subclusters.csv, doublets.csv, doublet_summary.csv (ccl4 only; doublets are removed after annotation)
+    qc.csv (brain_mcao: the 6 sham and MCAO mice that are clustered together)
 
 @Author: Mei Yoshikawa
 """
@@ -41,8 +45,12 @@ def main():
         ad, n_before = scrna.load_ccl4(data_dir, out)
     elif ds == "liver":
         ad, n_before = scrna.load_liver(data_dir)
-    else:
+    elif ds == "brain":
         ad, n_before = scrna.load_brain(data_dir)
+    elif ds == "brain_lps":
+        ad, n_before = scrna.load_brain_lps(data_dir)
+    else:
+        ad, n_before = scrna.load_brain_mcao(data_dir, out)
     cl = scrna.CL[ds]
     counts = pd.DataFrame({"n_before_downsample": n_before, "n_used": ad.obs["cell_type"].value_counts()})
     counts["CL"] = counts.index.map(cl)

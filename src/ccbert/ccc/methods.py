@@ -6,11 +6,11 @@ mouse database of the original package (``CellChatDB.mouse`` at a pinned commit;
 subunits joined by "_", and Non-protein Signaling is excluded as in CellChat v2).
 
 Significant interactions:
-    CellPhoneDB, CellChat (p-value from permutations)         p <= 0.05
-    geometric mean                                            top 5 % by magnitude (p <= 0.05 keeps ~60 %)
-    NATMI, Connectome, SingleCellSignalR, log2FC              top 5 % by the method's specificity (else magnitude) score
-    LIANA consensus (rank_aggregate, the reference network)   magnitude_rank <= 0.05
-    CellChat (R)                                              pval <= 0.05 of ``subsetCommunication(thresh = 1)``
+    CellPhoneDB, CellChat, geometric mean (p-value from permutations)   p <= 0.05
+    NATMI, Connectome, SingleCellSignalR, log2FC                        top 5 % by the method's specificity (else
+                                                                        magnitude) score
+    LIANA consensus (rank_aggregate, the reference network)             magnitude_rank <= 0.05
+    CellChat (R)                                                        pval <= 0.05 of ``subsetCommunication(thresh = 1)``
 Pair score = number of significant interactions summed over both directions (pairs of the same type are dropped).
 
 @Author: Mei Yoshikawa
@@ -29,7 +29,6 @@ METHODS = {"cellphonedb": "cellphonedb", "cellchat": "cellchatdb_mouse", "natmi"
            "connectome": "ramilowski2015", "singlecellsignalr": "lrdb", "logfc": "mouseconsensus",
            "geometric_mean": "mouseconsensus"}
 PERMUTE = {"cellphonedb", "cellchat", "geometric_mean"}   # methods with permutation p-values
-MAGNITUDE_TOP_METHODS = {"geometric_mean"}
 PVAL_THRESHOLD = 0.05
 TOP_FRAC = 0.05
 HCOP_URL = "https://storage.googleapis.com/public-download-files/hcop/human_mouse_hcop_fifteen_column.txt.gz"
@@ -100,8 +99,6 @@ def pair_scores(res: pd.DataFrame, method: str, cl: dict):
     import liana as li
     m = getattr(li.mt, method)
     score, asc = (m.specificity, m.specificity_ascending) if m.specificity else (m.magnitude, m.magnitude_ascending)
-    if method in MAGNITUDE_TOP_METHODS:
-        score, asc = m.magnitude, m.magnitude_ascending
     if score.endswith("pvals"):
         sig = res[score] <= PVAL_THRESHOLD
         rule = f"{score} <= {PVAL_THRESHOLD}"

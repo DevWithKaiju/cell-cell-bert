@@ -165,11 +165,16 @@ LLMs and the API were run once on all 800 PubMed sentences; the test set of each
 The LoRA-tuned gemma-4-31B of step 3 (PubMed + SemMed, 10 seeds) reads PubMed sentences about a tissue, and the
 resulting literature network (cell-type pairs with positive sentences) is compared with the CCC network that
 LIANA infers from scRNA-seq of the same tissue; the literature network is then used as a reference to score CCC
-inference methods. Three mouse datasets: CCl4-injured liver (GSE212039), normal liver (Liver Cell Atlas,
-GSE192742) and normal brain at 3 months (Tabula Muris Senis, FACS). Cell-type pairs are undirected on both sides:
+inference methods. Five mouse datasets: CCl4-injured liver (GSE212039), normal liver (Liver Cell Atlas,
+GSE192742), normal brain at 3 months (Tabula Muris Senis, FACS), brain 8 hours after an LPS injection (motor cortex,
+GSE211099) and brain 24 hours after middle cerebral artery occlusion (MCAO; GSE174574). For the LPS and MCAO datasets
+the literature is the brain abstracts that mention LPS or stroke (MCAO). Cell-type pairs are undirected on both sides:
 the LoRA model does not predict a direction, so method scores sum both directions.
 For the CCl4 data, doublets are removed with scrublet (per sample, top-N cells by doublet score with N from
-the expected 10x multiplet rate of 0.8% per 1,000 cells); the two atlases use their authors' quality-controlled annotation.
+the expected 10x multiplet rate of 0.8% per 1,000 cells); the two atlases and the LPS data use their authors'
+quality-controlled annotation. For the MCAO data, the 3 MCAO and 3 sham mice are clustered together and the Leiden
+clusters are annotated from marker genes (`MCAO_CLUSTERS` in `src/ccbert/ccc/scrna.py`); only the MCAO cells are used.
+The mice of a group are pooled.
 
 The code is the package `src/ccbert/ccc/` and `scripts/08`–`14`. Apart from the LLM step, it runs in its own
 environment `ccc/` (LIANA 1.10 and anndata 0.12 need pandas < 3, while the main lock pins pandas 3.0); the
@@ -196,7 +201,7 @@ uv sync --project ccc
 uv run python scripts/01_reconstruct_dataset.py --ccc
 
 # 1. scRNA-seq, cell-type annotation and the LIANA reference network
-uv run --project ccc python scripts/08_ccc_scrna.py --dataset ccl4          # and --dataset liver, brain
+uv run --project ccc python scripts/08_ccc_scrna.py --dataset ccl4    # and liver, brain, brain_lps, brain_mcao
 # 2. literature cell pairs mapped to the cell types (Cell Ontology release 2026-11-13)
 uv run --project ccc python scripts/09_ccc_cell_pairs.py --dataset ccl4
 # 3. relation of every cell pair by the 10 LoRA models (main environment, one GPU)   [--extra llm]
@@ -206,14 +211,15 @@ uv run --project ccc python scripts/11_ccc_literature_network.py --dataset ccl4
 # 5. CCC methods: LIANA+ (7 methods, each with its own resource) and the original CellChat in R
 uv run --project ccc python scripts/12_ccc_methods.py --dataset ccl4
 bash scripts/ccc/setup_cellchat_env.sh
-uv run --project ccc python scripts/13_ccc_cellchat_r.py --dataset ccl4
-# 6. scoring of the methods against the literature networks (after steps 1-5 for all three datasets)
+uv run --project ccc python scripts/13_ccc_cellchat_r.py --dataset ccl4    # ccl4, liver, brain (optional for the others)
+# 6. scoring of the methods against the literature networks (after steps 1-5 for all five datasets)
 uv run --project ccc python scripts/14_ccc_scoring.py
 ```
 
 Outputs go to `outputs/ccc/{dataset}/` (`scrna/`, `literature/`, `llm/`, `methods/`, `cellchat_r/`) and
-`outputs/ccc/scoring/` (precision@10/20, AUPRC and its ratio to random, early precision ratio, AUROC; figures).
-Each script's docstring (`--help`) lists its settings and outputs.
+`outputs/ccc/scoring/` (precision@10/20, AUPRC and its ratio to random, early precision ratio, AUROC; figures; for
+every dataset and method a network figure with the literature edges in red, the method's top pairs in blue and the
+edges in both in purple). Each script's docstring (`--help`) lists its settings and outputs.
 
 ## Citation
 

@@ -20,6 +20,7 @@ import pandas as pd
 
 from ccbert.ccc import LORA_SEEDS
 from ccbert.ccc.literature import KEYS
+from ccbert.ccc.scrna import DATASETS
 from ccbert.llm.lora import MAX_NEW_TOKENS
 from ccbert.llm.parse import parse_prediction
 from ccbert.llm.prompt import chat_prompt
@@ -36,7 +37,7 @@ def main():
     from vllm.lora.request import LoRARequest
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--dataset", required=True, choices=["ccl4", "liver", "brain"])
+    p.add_argument("--dataset", required=True, choices=DATASETS)
     p.add_argument("--model", default="google/gemma-4-31B-it")
     p.add_argument("--split_seed", type=int, default=22)
     p.add_argument("--lora_root", type=Path, default=Path("outputs/llm_lora"))

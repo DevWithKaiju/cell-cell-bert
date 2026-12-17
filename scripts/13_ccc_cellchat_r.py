@@ -7,6 +7,8 @@ Writes the normalized expression of ``annotated.h5ad`` (scripts/08_ccc_scrna.py)
 scripts/ccc/cellchat.R (standard CellChat workflow with CellChatDB.mouse: Secreted Signaling, ECM-Receptor,
 Cell-Cell Contact; triMean; filterCommunication(min.cells = 20); seed 22), and counts the interactions with
 pval <= 0.05 per undirected cell-type pair. Pairs without any inferred interaction get 0.
+The scoring (scripts/14_ccc_scoring.py) needs it for ccl4, liver and brain; for brain_lps and brain_mcao it is used
+if it has been run.
 
 Outputs: outputs/ccc/{dataset}/cellchat_r/
     lr.csv, session_info.txt   output of cellchat.R

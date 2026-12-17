@@ -1,4 +1,4 @@
-"""scRNA-seq of the three CCC datasets: download, cell-type annotation and the LIANA reference network.
+"""scRNA-seq of the CCC datasets: download, cell-type annotation and the LIANA reference network.
 
 Datasets (all mouse):
     ccl4   CCl4-injured liver, 8 doses (Filliol et al. 2022, GSE212039; RS045, RS046). QC, clustering and the cell-type
@@ -10,6 +10,13 @@ Datasets (all mouse):
            are excluded and every cell type is downsampled to 5,000 cells.
     brain  normal brain, 3 months (Tabula Muris Senis, FACS / Smart-seq2). Official ``cell_ontology_class``;
            every cell type is downsampled to 5,000 cells.
+    brain_lps   motor cortex 8 hours after an intraperitoneal LPS injection (wild type; GSE211099, Gsdmd BBB study).
+           The authors' cell types (excitatory and inhibitory neurons are merged into neuron); 6 cell types.
+    brain_mcao  whole brain 24 hours after middle cerebral artery occlusion (MCAO; GSE174574, 3 mice). The 3 MCAO and
+           3 sham mice are clustered together (QC, per-sample HVG, PCA, Leiden), the Leiden clusters are annotated
+           from marker genes, and only the MCAO cells are used; 9 cell types. Clusters of erythrocytes, doublets,
+           choroid plexus, ependymal, smooth muscle and fibroblast-like cells are left out (``MCAO_CLUSTERS``).
+The three mice of a group are pooled (cells of a cell type are treated as one population, not per mouse).
 
 Counts are normalized to 1e4 per cell and log1p-transformed. The reference network is LIANA's rank_aggregate with
 the ``mouseconsensus`` resource: a ligand-receptor interaction is significant when ``magnitude_rank <= 0.05``, and an
@@ -28,8 +35,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-DATASETS = ("ccl4", "liver", "brain")
-N_TYPES = {"ccl4": 12, "liver": 14, "brain": 11}
+DATASETS = ("ccl4", "liver", "brain", "brain_lps", "brain_mcao")
+MAIN_DATASETS = ("ccl4", "liver", "brain")   # also run with the original CellChat (R) and drawn in the summary figures
+N_TYPES = {"ccl4": 12, "liver": 14, "brain": 11, "brain_lps": 6, "brain_mcao": 9}
 N_PAIRS = {ds: n * (n - 1) // 2 for ds, n in N_TYPES.items()}
 SEED = 22
 MIN_CELLS = 20
@@ -94,7 +102,56 @@ BRAIN_CL = {"microglial cell": "CL:0000129", "endothelial cell": "CL:0000115", "
             "oligodendrocyte precursor cell": "CL:0002453", "macrophage": "CL:0000235",
             "neuronal stem cell": "CL:0000047", "Bergmann glial cell": "CL:0000644", "T cell": "CL:0000084"}
 
-CL = {"ccl4": CCL4_CL, "liver": LIVER_CL, "brain": BRAIN_CL}
+# ---------------------------------------------------------------- brain after LPS (GSE211099)
+LPS_URL = "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE211nnn/GSE211099/suppl/"
+LPS_FILES = {"matrix": "GSE211099_WT_LPS_matrix.mtx.gz", "barcodes": "GSE211099_WT_LPS_barcodes.tsv.gz",
+             "features": "GSE211099_WT_LPS_features.tsv.gz", "meta": "GSE211099_meta_data.csv.gz"}
+LPS_SAMPLE = "WT LPS"   # value of the ``sample`` column of the metadata (wild type, LPS)
+LPS_TYPE_MAP = {"Ex-Neu.": "neuron", "Inh-Neu.": "neuron", "Astro": "astrocyte", "Oligo": "oligodendrocyte",
+                "OPCs": "oligodendrocyte precursor cell", "Micro": "microglial cell", "Endo": "endothelial cell"}
+LPS_CL = {"neuron": "CL:0000540", "astrocyte": "CL:0000127", "oligodendrocyte": "CL:0000128",
+          "oligodendrocyte precursor cell": "CL:0002453", "microglial cell": "CL:0000129",
+          "endothelial cell": "CL:0000115"}
+
+# ---------------------------------------------------------------- brain after MCAO (GSE174574)
+MCAO_URL = "https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM5319nnn/{gsm}/suppl/{gsm}_{name}_{kind}"
+MCAO_KINDS = ("barcodes.tsv.gz", "genes.tsv.gz", "matrix.mtx.gz")
+MCAO_SAMPLES = {"sham1": "GSM5319987", "sham2": "GSM5319988", "sham3": "GSM5319989",
+                "MCAO1": "GSM5319990", "MCAO2": "GSM5319991", "MCAO3": "GSM5319992"}
+MCAO_GROUP = "MCAO"
+MCAO_QC = dict(min_genes=200, max_pct_mt=20, n_hvg=3000, n_pcs=30, leiden_resolution=0.8)
+# Leiden clusters (of the 6 mice together, 29 clusters) -> cell type, from the markers
+# (neuron: Snap25; astrocyte: Aqp4, Slc1a3; oligodendrocyte: Plp1, Mog; microglia: P2ry12, Hexb;
+#  macrophage: Mrc1, F13a1; monocyte: Ccr2, Ly6c2; neutrophil: S100a8, S100a9; T: Cd3e, Nkg7; endothelial: Cldn5, Flt1;
+#  pericyte: Rgs5, Pdgfrb)
+MCAO_CLUSTERS = {"microglial cell": ["7", "9", "10", "11"], "endothelial cell": ["0", "1", "13", "14", "15", "27"],
+                 "astrocyte": ["4", "6", "26"], "oligodendrocyte": ["8", "22"], "brain pericyte": ["17"],
+                 "macrophage": ["18"], "T cell": ["3"], "monocyte": ["2"], "neutrophil": ["23"]}
+# erythrocytes (5), mixed (12), smooth muscle (16), choroid plexus (19, 20, 25), endothelial-pericyte doublets (21),
+# ependymal (24), fibroblast-like (28)
+MCAO_EXCLUDE = ["5", "12", "16", "19", "20", "21", "24", "25", "28"]
+MCAO_N_CLUSTERS = 29
+# Cells per Leiden cluster (the 6 mice together) that the cluster table above was made for. The cluster numbers come
+# from the nearest-neighbour graph, which depends on the number of numba threads (the table was made with 4), so the
+# clustering is checked against these sizes before the clusters are named
+MCAO_CLUSTER_SIZES = {"0": 5581, "1": 8684, "2": 2300, "3": 372, "4": 2836, "5": 66, "6": 341, "7": 6051, "8": 486,
+                      "9": 3986, "10": 2153, "11": 1192, "12": 81, "13": 215, "14": 7361, "15": 4217, "16": 2620,
+                      "17": 905, "18": 2011, "19": 91, "20": 3056, "21": 420, "22": 1079, "23": 706, "24": 262,
+                      "25": 236, "26": 324, "27": 307, "28": 401}
+MCAO_NUMBA_THREADS = 4
+MCAO_CL = {"microglial cell": "CL:0000129", "endothelial cell": "CL:0000115", "astrocyte": "CL:0000127",
+           "oligodendrocyte": "CL:0000128", "brain pericyte": "CL:2000043", "macrophage": "CL:0000235",
+           "T cell": "CL:0000084", "monocyte": "CL:0000576", "neutrophil": "CL:0000775"}
+
+CL = {"ccl4": CCL4_CL, "liver": LIVER_CL, "brain": BRAIN_CL, "brain_lps": LPS_CL, "brain_mcao": MCAO_CL}
+# Cell types that the literature mentions are mapped to (Cell Ontology is_a, most specific type) when this is wider
+# than the cell types of the dataset; pairs are then kept only between cell types of the dataset. The LPS literature
+# is mapped to the 11 cell types of the normal brain; the MCAO literature to the 9 cell types plus smooth muscle,
+# fibroblast, choroid plexus and ependymal cells.
+MAP_TYPES = {"brain_lps": BRAIN_CL,
+             "brain_mcao": MCAO_CL | {"vascular associated smooth muscle cell": "CL:0000359",
+                                      "fibroblast": "CL:0000057", "choroid plexus epithelial cell": "CL:0000706",
+                                      "ependymal cell": "CL:0000065"}}
 
 
 def download(url: str, dst: Path, size: int | None = None, max_retries: int = 20) -> Path:
@@ -299,6 +356,139 @@ def load_brain(data_dir: Path):
     small = small[small < MIN_CELLS]
     if len(small):
         raise ValueError(f"Cell types with fewer than {MIN_CELLS} cells: {small.to_dict()}")
+    _normalize(ad)
+    return ad, n_before
+
+
+def _downsample(ad):
+    """Cell-type counts before downsampling; every cell type is cut to ``MAX_CELLS_PER_TYPE`` cells at random."""
+    n_before = ad.obs["cell_type"].value_counts()
+    keep = (ad.obs.groupby("cell_type", group_keys=False)
+            .apply(lambda d: d.sample(min(len(d), MAX_CELLS_PER_TYPE), random_state=SEED)).index)
+    ad = ad[keep].copy()
+    small = ad.obs["cell_type"].value_counts()
+    small = small[small < MIN_CELLS]
+    if len(small):
+        raise ValueError(f"Cell types with fewer than {MIN_CELLS} cells: {small.to_dict()}")
+    return ad, n_before
+
+
+# ---------------------------------------------------------------- brain after LPS
+def load_brain_lps(data_dir: Path):
+    """Wild-type LPS cells of GSE211099 with the authors' cell types (the metadata lists the cells that passed the
+    authors' QC; its barcodes end with ``_<sample number>``)."""
+    import scanpy as sc
+    import scipy.io
+    f = {k: download(LPS_URL + v, data_dir / v) for k, v in LPS_FILES.items()}
+    x = scipy.io.mmread(f["matrix"]).T.tocsr()   # genes x cells -> cells x genes
+    barcodes = pd.read_csv(f["barcodes"], header=None)[0].astype(str)
+    features = pd.read_csv(f["features"], sep="\t", header=None)
+    if x.shape != (len(barcodes), len(features)):
+        raise ValueError(f"The matrix does not match the barcodes and genes: {x.shape}, "
+                         f"{len(barcodes)}, {len(features)}")
+    ad = sc.AnnData(X=x.astype(np.float32), obs=pd.DataFrame(index=barcodes.values),
+                    var=pd.DataFrame(index=features[1].astype(str).values))
+    ad.var_names_make_unique()
+
+    meta = pd.read_csv(f["meta"], index_col=0)
+    meta = meta[meta["sample"] == LPS_SAMPLE].copy()
+    if meta.empty:
+        raise ValueError(f"No cells with sample == {LPS_SAMPLE!r} in the metadata")
+    meta.index = meta.index.str.replace(r"_\d+$", "", regex=True)
+    if meta.index.duplicated().any():
+        raise ValueError("Barcodes are not unique after removing the sample number")
+    missing = set(meta.index) - set(ad.obs_names)
+    if missing:
+        raise ValueError(f"{len(missing)} cells of the metadata are not in the matrix")
+    unknown = set(meta["cell_type"].astype(str)) - set(LPS_TYPE_MAP)
+    if unknown:
+        raise ValueError(f"Annotations missing from LPS_TYPE_MAP: {unknown}")
+    ad = ad[meta.index].copy()
+    ad.obs["cell_type"] = meta["cell_type"].astype(str).map(LPS_TYPE_MAP).values
+    ad, n_before = _downsample(ad)
+    _normalize(ad)
+    return ad, n_before
+
+
+# ---------------------------------------------------------------- brain after MCAO
+def _read_mcao_sample(data_dir: Path, name: str, gsm: str):
+    """One sample (barcodes, genes and matrix files with the sample prefix, the older 10x format)."""
+    import scanpy as sc
+    import scipy.io
+    f = {k: download(MCAO_URL.format(gsm=gsm, name=name, kind=k), data_dir / f"{gsm}_{name}_{k}") for k in MCAO_KINDS}
+    x = scipy.io.mmread(f["matrix.mtx.gz"]).T.tocsr()   # genes x cells -> cells x genes
+    barcodes = pd.read_csv(f["barcodes.tsv.gz"], header=None)[0].astype(str)
+    genes = pd.read_csv(f["genes.tsv.gz"], sep="\t", header=None)
+    if genes.shape[1] != 2 or x.shape != (len(barcodes), len(genes)):
+        raise ValueError(f"{name}: the matrix does not match the barcodes and genes: {x.shape}, "
+                         f"{len(barcodes)}, {genes.shape}")
+    a = sc.AnnData(X=x.astype(np.float32), obs=pd.DataFrame(index=barcodes.values),
+                   var=pd.DataFrame(index=genes[1].astype(str).values))
+    a.var_names_make_unique()
+    return a
+
+
+def mcao_cluster(data_dir: Path, out_dir: Path):
+    """QC, merge of the 6 mice, normalization, HVG (per sample), PCA, neighbours and Leiden."""
+    import scanpy as sc
+    q = MCAO_QC
+    adatas, qc = [], []
+    for name, gsm in MCAO_SAMPLES.items():
+        a = _read_mcao_sample(data_dir, name, gsm)
+        a.obs_names = [f"{name}_{b}" for b in a.obs_names]
+        a.obs["sample"] = name
+        a.obs["group"] = "sham" if name.startswith("sham") else "MCAO"
+        a.var["mt"] = a.var_names.str.startswith("mt-")
+        if not a.var["mt"].any():
+            raise ValueError(f"{name}: no mitochondrial genes (mt-) found")
+        sc.pp.calculate_qc_metrics(a, qc_vars=["mt"], inplace=True, percent_top=None, log1p=False)
+        n0 = a.n_obs
+        a = a[(a.obs["n_genes_by_counts"] >= q["min_genes"]) & (a.obs["pct_counts_mt"] < q["max_pct_mt"])].copy()
+        qc.append(dict(sample=name, gsm=gsm, cells_before=n0, cells_after=a.n_obs,
+                       median_genes_after=float(a.obs["n_genes_by_counts"].median())))
+        adatas.append(a)
+    pd.DataFrame(qc).to_csv(out_dir / "qc.csv", index=False)
+    print(pd.DataFrame(qc).to_string())
+
+    ad = sc.concat(adatas, join="inner")
+    ad.obs_names_make_unique()
+    sc.pp.filter_genes(ad, min_cells=3)
+    ad.layers["counts"] = ad.X.copy()
+    sc.pp.normalize_total(ad, target_sum=1e4)
+    sc.pp.log1p(ad)
+    sc.pp.highly_variable_genes(ad, n_top_genes=q["n_hvg"], batch_key="sample")
+    sc.pp.pca(ad, n_comps=q["n_pcs"], mask_var="highly_variable", random_state=SEED)
+    import numba
+    numba.set_num_threads(MCAO_NUMBA_THREADS)   # the neighbour search (pynndescent) depends on the thread count
+    sc.pp.neighbors(ad, n_pcs=q["n_pcs"], random_state=SEED)
+    sc.tl.leiden(ad, resolution=q["leiden_resolution"], random_state=SEED, flavor="igraph", n_iterations=2,
+                 directed=False)
+    return ad
+
+
+def load_brain_mcao(data_dir: Path, out_dir: Path):
+    ad = mcao_cluster(data_dir, out_dir)
+    clusters = set(ad.obs["leiden"].astype(str))
+    assigned = [c for v in MCAO_CLUSTERS.values() for c in v]
+    if len(assigned) != len(set(assigned)) or set(assigned) & set(MCAO_EXCLUDE):
+        raise ValueError("A cluster is assigned twice")
+    if set(assigned) | set(MCAO_EXCLUDE) != clusters or len(clusters) != MCAO_N_CLUSTERS:
+        raise ValueError("MCAO_CLUSTERS and MCAO_EXCLUDE do not cover the Leiden clusters exactly: "
+                         f"{sorted(clusters ^ (set(assigned) | set(MCAO_EXCLUDE)))}")
+    sizes = ad.obs["leiden"].astype(str).value_counts().to_dict()
+    if sizes != MCAO_CLUSTER_SIZES:
+        diff = {c: (sizes.get(c), MCAO_CLUSTER_SIZES.get(c))
+                for c in sorted(set(sizes) | set(MCAO_CLUSTER_SIZES), key=int)
+                if sizes.get(c) != MCAO_CLUSTER_SIZES.get(c)}
+        raise ValueError("The Leiden clusters differ from the ones MCAO_CLUSTERS was made for (cluster: cells now, "
+                         "expected). The clustering depends on the software versions (ccc/uv.lock) and the number "
+                         f"of numba threads: {diff}")
+    ad = ad[ad.obs["group"] == MCAO_GROUP].copy()
+    to_type = {c: name for name, v in MCAO_CLUSTERS.items() for c in v}
+    ad.obs["cell_type"] = ad.obs["leiden"].astype(str).map(to_type)
+    ad = ad[ad.obs["cell_type"].notna()].copy()
+    ad, n_before = _downsample(ad)
+    ad.X = ad.layers["counts"].copy()
     _normalize(ad)
     return ad, n_before
 

@@ -3,9 +3,9 @@
     uv run --project ccc python scripts/09_ccc_cell_pairs.py --dataset ccl4
 
 Abstracts: ccl4 = CCl4 / carbon tetrachloride + liver + mouse words; liver = liver + mouse words; brain = brain +
-mouse words (title + abstract; see ``ccbert.ccc.literature``). The word flags of all abstracts with a cell pair are
-computed once and cached in ``{output_root}/abstract_flags.csv``. Needs the reference network of
-scripts/08_ccc_scrna.py.
+mouse words; brain_lps = brain + mouse + LPS words; brain_mcao = brain + mouse + stroke (MCAO) words (title + abstract;
+see ``ccbert.ccc.literature``). The word flags of all abstracts with a cell pair are computed once and cached in
+``{output_root}/abstract_flags.csv``. Needs the reference network of scripts/08_ccc_scrna.py.
 
 Inputs: rebuilt from the Hugging Face release by scripts/01_reconstruct_dataset.py --ccc
     {cell_pairs_dir}/cell_pairs.csv        all PubMed cell pairs of the released pool
@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ccbert.ccc import literature
+from ccbert.ccc import literature, scrna
 from ccbert.ccc.scrna import DATASETS, N_PAIRS, N_TYPES
 
 
@@ -42,9 +42,12 @@ def main():
         raise ValueError(f"Unexpected reference: {n_types} cell types, {len(ref)} pairs")
 
     flags_path = args.output_root / "abstract_flags.csv"
+    flags = None
     if flags_path.exists():
         flags = pd.read_csv(flags_path)
-    else:
+        if not set(literature.PATTERNS) <= set(flags.columns):   # made with fewer word lists: compute again
+            flags = None
+    if flags is None:
         flags = literature.abstract_flags(args.cell_pairs_dir)
         flags_path.parent.mkdir(parents=True, exist_ok=True)
         flags.to_csv(flags_path, index=False)
@@ -52,7 +55,7 @@ def main():
 
     df = literature.read_pairs(args.cell_pairs_dir, pmids)
     parents = literature.load_isa(args.output_root / "cl-basic.obo")
-    use, cmap = literature.cell_pairs(df, ref, parents, literature.MANUAL[ds])
+    use, cmap = literature.cell_pairs(df, ref, parents, literature.MANUAL[ds], scrna.MAP_TYPES.get(ds))
     out = args.output_root / ds / "literature"
     out.mkdir(parents=True, exist_ok=True)
     use.to_csv(out / "cell_pairs.csv", index=False)

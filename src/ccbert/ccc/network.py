@@ -24,7 +24,8 @@ from ccbert.ccc.literature import KEYS
 N_SEEDS = len(SEEDS)
 MIN_VOTES = 5
 MIN_POSITIVE_SENTENCES = [1, 2]
-K_REPORT = {"ccl4": [10, 20, 28, 33, 66], "liver": [10, 20, 30, 45, 91], "brain": [10, 20, 30, 55]}
+K_REPORT = {"ccl4": [10, 20, 28, 33, 66], "liver": [10, 20, 30, 45, 91], "brain": [10, 20, 30, 55],
+            "brain_lps": [5, 10, 15], "brain_mcao": [10, 20, 30, 36]}
 # Paper colours: LoRA green, comparisons grey
 COLOR_LORA, COLOR_COOC = "#3A8F5C", "#8C8C8C"
 DPI = 600
