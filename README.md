@@ -20,16 +20,9 @@ uv sync --extra api        # + openai for the API evaluation
 uv sync --all-extras       # everything
 ```
 
-`uv.lock` pins the exact versions. The paper's experiments were run on two GPU clusters with the same stack
-(Python 3.12, PyTorch 2.11 with CUDA 13.0, transformers 5.14.1, vLLM 0.26.0, trl 1.13.0, accelerate 1.15.0);
-the only differences were peft (0.21, used for the LoRA runs) and openai (3.13, used for the API runs), which
-are the versions pinned here. To use the CUDA 13.0 build of PyTorch, add the PyTorch index
+`uv.lock` pins the exact versions (Python 3.12, PyTorch 2.11 with CUDA 13.0, transformers 5.14.1, vLLM 0.26.0,
+trl 1.13.0, accelerate 1.15.0, peft 0.21, openai 3.13). To use the CUDA 13.0 build of PyTorch, add the PyTorch index
 (`https://download.pytorch.org/whl/cu130`) as a uv source for `torch`.
-
-Seeds are fixed, but GPU training is not bit-identical across GPU types: re-training an encoder run on a
-different GPU gave the same accuracy within a few test sentences (0.760 vs. 0.767 on PubMed test for one
-configuration and seed), not identical predictions. Greedy LLM inference reproduced the paper's outputs
-(zero-shot gemma-4-E4B: 800/800 PubMed and 299/300 SemMed answers identical; LoRA gemma-4-31B: 500/500).
 
 All commands are run from the repository root. Outputs go to `outputs/`.
 
@@ -60,8 +53,7 @@ sentences from public sources:
 - PubMed: fetched with NCBI E-utilities (set `NCBI_API_KEY` for 10 instead of 3 requests per second), or read from
   downloaded PubMed baseline files (`pubmed*n*.xml.gz`) with `--pubmed_baseline_dir`. The release was built from the
   PubMed 2025 baseline; E-utilities returns the current version of each record, so records revised since then fail
-  the hash check (for the cell-pair pool, `--ccc --allow_mismatch` leaves them out and lists them; the 800
-  benchmark sentences matched in December 2026).
+  the hash check (for the cell-pair pool, `--ccc --allow_mismatch` leaves them out and lists them).
 - SemMedDB VER43 (2024) from the National Library of Medicine (requires a UMLS license):
   `semmedVER43_2024_R_SENTENCE.csv.gz` for the SemMed sentences, and `semmedVER43_2024_R_PREDICATION.csv.gz` +
   `semmedVER43_2024_R_PREDICATION_AUX.csv.gz` for `scripts/19_semmed_negatives.py extract` (by default in `data/`).
@@ -190,9 +182,7 @@ every sentence against its hash and writes
 corpus `data/cpt/cpt_corpus.csv` (the same rows in the boundary format). Step 2 selects the abstracts of
 each dataset by words in the title + abstract among the pool abstracts (an abstract outside the pool has no cell
 pair). With E-utilities, a PubMed record revised since the 2025 baseline fails the hash check; `--allow_mismatch`
-leaves such rows out and lists them (rebuilding from E-utilities in December 2026 recovered 99.7% of the rows, and
-no cell-type pair crossed a positive threshold). The public scRNA-seq is downloaded by the scripts to
-`data/raw/ccc/`.
+leaves such rows out and lists them. The public scRNA-seq is downloaded by the scripts to `data/raw/ccc/`.
 
 ```bash
 uv sync --project ccc

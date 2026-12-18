@@ -6,7 +6,7 @@ Reads the encoder runs of each split (outputs/encoder/split{22,24,42}/...; scrip
 zero-shot LLMs (scripts/05) and the first API run (scripts/07, --rep 0). Writes outputs/analysis/resplit/.
 
   1. Per split (split{S}/): the same metrics, bootstrap (B=10000, seed 0), comparisons and figures as
-     scripts/16; split 22 reproduces its numbers (without LoRA).
+     scripts/16.
   2. Comparisons (Holm per family): the best encoder either selected on the split's own test set
      (best_selected) or fixed to the configuration selected on split 22 (best_fixed); the top open LLMs are fixed
      to the split-22 ranking.
